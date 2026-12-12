@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Lg52ntbeSinOjWEm7xFECMBPdMHQljiEusAAyZrIF/4='; style-src 'sha256-1C7sqYA6fTWrMaXp5KPh4kCzSlKZubVy/T55h6gd3zY='; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDF Privacy Checker</title>
+<style>:root{--ink:#1d2433;--line:#c9ced8;--warn:#fff4d6;--err:#b00020;--ok:#2e7d32;--accent:#1f4e8c}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);max-width:64rem;margin:0 auto;padding:0 1rem 2rem;line-height:1.5;font-size:1rem}
+h1{margin:.4rem 0}h1 small{font-weight:normal;color:#555;font-size:.8rem}
+h2{font-size:1.2rem;margin:0 0 .5rem}
+section{border:1px solid var(--line);border-radius:.5rem;padding:1rem;margin:1rem 0}
+.num{display:inline-block;width:1.7rem;height:1.7rem;line-height:1.7rem;text-align:center;border-radius:50%;background:var(--accent);color:#fff;margin-right:.4rem;font-size:1rem}
+textarea,input{font:inherit;max-width:100%}
+textarea{width:100%}
+button{font:inherit;padding:.4rem .9rem;border:1px solid var(--accent);border-radius:.3rem;background:var(--accent);color:#fff;cursor:pointer}
+button[disabled]{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #e07b00;outline-offset:2px}
+.skip{position:absolute;left:-999px}.skip:focus{left:1rem;top:.5rem;background:#fff;padding:.3rem .6rem;border:2px solid var(--accent);z-index:9}
+.limits{background:#f4f6fa;padding:.6rem .9rem;border-radius:.4rem}
+.hint{color:#555;font-size:.9rem}
+.warn,.err,.ok{padding:.5rem .7rem;border-radius:.3rem;margin:.5rem 0}
+.warn{background:#fff4d6;border-left:5px solid #c48a00}
+.err{background:#fde2e2;border-left:5px solid var(--err)}
+.ok{background:#e2f5e2;border-left:5px solid var(--ok)}
+.legend{font-size:.95rem;padding-left:1.2rem}
+table{border-collapse:collapse;width:100%;margin:.3rem 0 1rem}
+caption{text-align:left;font-weight:bold;padding:.3rem 0}
+td,th{border:1px solid var(--line);padding:.35rem .45rem;font-size:.92rem;vertical-align:top;text-align:left}
+th{background:#eef1f6}
+tr.review td{background:#fbf8ee}
+.note{display:block;color:#555;font-size:.85rem;margin-top:.2rem}
+.tag{display:inline-block;font-size:.8rem;border:1px solid #999;border-radius:.3rem;padding:0 .3rem;margin-left:.3rem}
+.rule-err{color:var(--err);font-weight:bold}
+details.grp{margin:.4rem 0}
+details.grp>summary{cursor:pointer;font-weight:bold;padding:.3rem 0}
+@media (max-width:40rem){td,th{font-size:.85rem}}
+</style></head><body>
+<a class="skip" href="#step2">Skip to choosing a file</a>
+<header>
+<h1>EDF Privacy Checker <small>v0.1.0 (early build, page polish)</small></h1>
+<p>Checks one EDF/EDF+ file for identifying text in the header and in EDF+ annotation text, and helps you blank it. <strong>Everything runs in this page: your file and your names list are never uploaded and never saved.</strong></p>
+<details class="limits">
+<summary>What this tool does and does not do (please read)</summary>
+<ul>
+<li>It flags <em>possible</em> identifiers. You decide what to keep, blank or replace. Always check the saved copy yourself.</li>
+<li>Misspelled names, or names split across two annotations, can be missed.</li>
+<li>In signal headers (labels, transducer, prefiltering, reserved bytes), a name is found only if it is on your names list.</li>
+<li>In annotation text, a name not on your list is only flagged "review", and only when the whole annotation is not a common sleep/EEG term.</li>
+<li>Start time and dates inside annotation text are flagged but not changed.</li>
+<li>Any header subfield that is not "X" is flagged, including values such as sex. Many of these flags will not be identifiers.</li>
+<li>BDF/BDF+ files are not supported yet. Signal samples are not scanned. There is no batch mode and no date shifting.</li>
+</ul>
+</details>
+</header>
+
+<main>
+<section aria-labelledby="s1">
+<h2 id="s1"><span class="num">1</span> Names to look for (optional)</h2>
+<label for="names">Type names one per line, for example a patient's name or initials. The list is kept only while this page is open.</label>
+<textarea id="names" rows="4" cols="40" spellcheck="false"></textarea>
+<p><button type="button" id="rescan" disabled>Check the loaded file again with this list</button> <span id="rescanHint" class="hint"></span></p>
+</section>
+
+<section aria-labelledby="s2" id="step2">
+<h2 id="s2"><span class="num">2</span> Choose one EDF/EDF+ file</h2>
+<label for="file">File from your computer:</label> <input type="file" id="file" accept=".edf,.EDF">
+<div id="fnwarn" role="status" aria-live="polite"></div>
+<div id="msg" role="status" aria-live="polite"></div>
+</section>
+
+<section aria-labelledby="s3" id="review" hidden>
+<h2 id="s3"><span class="num">3</span> Review the flagged items</h2>
+<p id="summary"></p>
+<ul class="legend">
+<li><strong>Keep</strong>: leave this text as it is.</li>
+<li><strong>Blank</strong>: replace it with spaces (header subfields become "X"; header dates become 01.01.85 / 01-JAN-1985).</li>
+<li><strong>Replace</strong>: type shorter text. A replacement longer than the original (in UTF-8 bytes) is refused, never shortened.</li>
+<li>Header dates are linked: blanking one blanks every header date place in the file.</li>
+</ul>
+<div id="groups"></div>
+</section>
+
+<section aria-labelledby="s4" id="savebox" hidden>
+<h2 id="s4"><span class="num">4</span> Save a reviewed copy</h2>
+<p id="choicesum" aria-live="polite"></p>
+<p><label for="outname">Output file name:</label> <input id="outname" value="edf_reviewed_copy.edf" spellcheck="false" autocomplete="off">
+<span class="hint">Use a neutral name. Folder parts are removed.</span></p>
+<div id="outwarn" role="status" aria-live="polite"></div>
+<p><button type="button" id="save">Save reviewed copy</button></p>
+<p class="hint">Before saving, the page checks that signal samples, annotation onsets and durations, separators, file size and the reserved field are unchanged. If a check fails, nothing is saved and the reason is shown here.</p>
+<div id="savemsg" role="status" aria-live="polite"></div>
+</section>
+</main>
+<footer><p class="hint">Free and open source (Apache-2.0), Meadows McKnight LLC. No uploads, analytics, cookies or outside scripts.</p></footer>
+<script>/* EDF Privacy Checker core (parse, detect, rewrite, self-check).
+ * Apache-2.0, Meadows McKnight LLC. Runs in the browser and in node.
+ * Nothing here does any network access; it works on bytes it is handed. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.EPC = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var VERSION = '0.1.0';
+  var BLANK_DATE8 = '01.01.85';
+  var BLANK_DATE11 = '01-JAN-1985';
+  var DEFAULT_OUTPUT_NAME = 'edf_reviewed_copy.edf';
+
+  // Format table kept open so BDF/BDF+ can be added later (deferred in v0.1).
+  var FORMATS = {
+    EDF: { sampleBytes: 2, annotLabel: 'EDF Annotations', plusTag: 'EDF+' }
+    // BDF: { sampleBytes: 3, annotLabel: 'BDF Annotations', plusTag: 'BDF+' }  // later
+  };
+
+  function EpcError(code, msg) { var e = new Error(msg); e.code = code; return e; }
+
+  function latin1(u8, off, len) {
+    var s = '';
+    for (var i = off; i < off + len; i++) s += String.fromCharCode(u8[i]);
+    return s;
+  }
+  function rtrimSpaces(s) { return s.replace(/ +$/, ''); }
+  function trimSpaces(s) { return s.replace(/^ +| +$/g, ''); }
+  function utf8Encode(s) { return new TextEncoder().encode(s); }
+  function utf8Decode(u8) { return new TextDecoder('utf-8', { fatal: false }).decode(u8); }
+  function bytesEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function intField(s) { var t = trimSpaces(s); return /^[+-]?\d+$/.test(t) ? parseInt(t, 10) : NaN; }
+  function numField(s) { var t = trimSpaces(s); return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t) ? parseFloat(t) : NaN; }
+
+  // ---------------------------------------------------------------- parsing
+  var SIG_FIELDS = [
+    ['label', 16], ['transducer', 80], ['physdim', 8], ['physmin', 8], ['physmax', 8],
+    ['digmin', 8], ['digmax', 8], ['prefilter', 80], ['spr', 8], ['reserved', 32]
+  ];
+  var MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  var DATE11_RE = /^(\d{2})-(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)-(\d{4})$/;
+
+  function detectFormat(u8) {
+    if (u8.length < 256) throw EpcError('TOO_SHORT', 'This file is too short to be EDF. It may be truncated or damaged.');
+    if (u8[0] === 0xFF && latin1(u8, 1, 7) === 'BIOSEMI')
+      throw EpcError('BDF_LATER', 'This looks like a BDF file. BDF support is planned for a later version.');
+    if (latin1(u8, 0, 8) !== '0       ') throw EpcError('NOT_EDF', 'This file does not start like an EDF file (version field is not "0").');
+    return 'EDF';
+  }
+
+  function parseTals(seg) {
+    // seg: Uint8Array of one annotation-signal segment in one record.
+    // Returns list of TALs; offsets are relative to seg. Throws on damage.
+    var tals = [], p = 0, n = seg.length;
+    while (p < n && seg[p] !== 0) {
+      var start = p;
+      if (seg[p] !== 0x2B && seg[p] !== 0x2D) throw EpcError('BAD_TAL', 'Annotation list has an onset that does not start with + or -.');
+      var q = p; while (q < n && seg[q] !== 0x14 && seg[q] !== 0x15) q++;
+      if (q >= n) throw EpcError('BAD_TAL', 'Annotation list is not terminated.');
+      var onset = latin1(seg, p, q - p), duration = null, durStart = -1;
+      if (!/^[+-]\d+(\.\d+)?$/.test(onset)) throw EpcError('BAD_TAL', 'Annotation onset is not a valid number.');
+      if (seg[q] === 0x15) {
+        durStart = q + 1; var r = durStart; while (r < n && seg[r] !== 0x14) r++;
+        if (r >= n) throw EpcError('BAD_TAL', 'Annotation duration is not terminated.');
+        duration = latin1(seg, durStart, r - durStart);
+        if (!/^\d+(\.\d+)?$/.test(duration)) throw EpcError('BAD_TAL', 'Annotation duration is not a valid number.');
+        q = r;
+      }
+      var headerEnd = q + 1; // byte after the 0x14 that closes onset/duration
+      var anns = [], a = headerEnd;
+      while (true) {
+        if (a >= n) throw EpcError('BAD_TAL', 'Annotation list runs past the end of its space.');
+        if (seg[a] === 0) break;
+        var b = a; while (b < n && seg[b] !== 0x14 && seg[b] !== 0) b++;
+        if (b >= n || seg[b] === 0) throw EpcError('BAD_TAL', 'Annotation text is not terminated by 0x14.');
+        for (var k = a; k < b; k++) if (seg[k] === 0x15) throw EpcError('BAD_TAL', 'Unexpected 0x15 inside annotation text.');
+        anns.push({ start: a, end: b }); // text bytes [start,end), 0x14 at end
+        a = b + 1;
+      }
+      tals.push({ start: start, onset: onset, duration: duration, headerEnd: headerEnd, anns: anns, end: a }); // seg[a] === 0
+      p = a + 1;
+    }
+    for (var z = p; z < n; z++) if (seg[z] !== 0) throw EpcError('BAD_TAL', 'Unexpected bytes after the last annotation list.');
+    return tals;
+  }
+
+  function parseEdfPlusPatient(s) {
+    var t = rtrimSpaces(s); var parts = t.split(' ');
+    if (parts.length < 4 || parts.some(function (x) { return x === ''; })) return null;
+    if (!/^(M|F|X)$/.test(parts[1])) return null;
+    if (parts[2] !== 'X' && !DATE11_RE.test(parts[2])) return null;
+    return parts;
+  }
+  function parseEdfPlusRecording(s) {
+    var t = rtrimSpaces(s); var parts = t.split(' ');
+    if (parts.length < 5 || parts.some(function (x) { return x === ''; })) return null;
+    if (parts[0] !== 'Startdate') return null;
+    if (parts[1] !== 'X' && !DATE11_RE.test(parts[1])) return null;
+    return parts;
+  }
+
+  function parseFile(u8) {
+    var fmtName = detectFormat(u8), fmt = FORMATS[fmtName];
+    var h = {
+      format: fmtName,
+      patient: latin1(u8, 8, 80), recording: latin1(u8, 88, 80),
+      startdate: latin1(u8, 168, 8), starttime: latin1(u8, 176, 8),
+      headerBytes: intField(latin1(u8, 184, 8)), reserved: latin1(u8, 192, 44),
+      nrec: intField(latin1(u8, 236, 8)), duration: numField(latin1(u8, 244, 8)),
+      durationStr: latin1(u8, 244, 8), ns: intField(latin1(u8, 252, 4))
+    };
+    if (!(h.ns >= 1 && h.ns <= 9999)) throw EpcError('BAD_HEADER', 'Number of signals is missing or invalid.');
+    if (h.headerBytes !== 256 * (h.ns + 1)) throw EpcError('BAD_HEADER', 'Header size field does not match the number of signals.');
+    if (u8.length < h.headerBytes) throw EpcError('TRUNCATED', 'File ends inside the header; it looks truncated.');
+    if (h.nrec === -1) throw EpcError('NREC_UNKNOWN', 'Number of data records is -1 (recording not closed). This version refuses such files.');
+    if (!(h.nrec >= 1)) throw EpcError('BAD_HEADER', 'Number of data records is invalid.');
+    if (!(h.duration >= 0)) throw EpcError('BAD_HEADER', 'Data record duration is invalid.');
+    var res5 = h.reserved.slice(0, 5);
+    h.variant = res5 === fmt.plusTag + 'C' ? 'EDF+C' : res5 === fmt.plusTag + 'D' ? 'EDF+D' : 'EDF';
+    h.isPlus = h.variant !== 'EDF';
+
+    var sigs = [], off = 256;
+    for (var i = 0; i < h.ns; i++) sigs.push({ index: i, fieldOffsets: {} });
+    SIG_FIELDS.forEach(function (f) {
+      for (var i = 0; i < h.ns; i++) {
+        sigs[i].fieldOffsets[f[0]] = off + i * f[1];
+        sigs[i][f[0]] = latin1(u8, off + i * f[1], f[1]);
+      }
+      off += f[1] * h.ns;
+    });
+    var recBytes = 0;
+    sigs.forEach(function (s) {
+      s.samples = intField(s.spr);
+      if (!(s.samples >= 1)) throw EpcError('BAD_HEADER', 'Signal ' + (s.index + 1) + ' has an invalid samples-per-record value.');
+      s.isAnnot = trimSpaces(s.label) === fmt.annotLabel; // exact, case-sensitive, spaces trimmed
+      s.recOffset = recBytes; s.nbytes = s.samples * fmt.sampleBytes; recBytes += s.nbytes;
+    });
+    h.recordBytes = recBytes;
+    var expected = h.headerBytes + h.nrec * recBytes;
+    if (u8.length < expected) throw EpcError('TRUNCATED', 'File is shorter than its header says (' + u8.length + ' of ' + expected + ' bytes). It looks truncated.');
+    if (u8.length > expected) throw EpcError('SIZE_MISMATCH', 'File is longer than its header says (' + u8.length + ' vs ' + expected + ' bytes). It may be damaged.');
+    var annSigs = sigs.filter(function (s) { return s.isAnnot; });
+    if (h.isPlus && annSigs.length === 0) throw EpcError('BAD_HEADER', 'EDF+ file has no "EDF Annotations" signal.');
+
+    // Annotations: every annotation signal, every record.
+    var annots = [], tk = [];
+    for (var r = 0; r < h.nrec; r++) {
+      var recStart = h.headerBytes + r * recBytes;
+      annSigs.forEach(function (s, ai) {
+        var segOff = recStart + s.recOffset;
+        var seg = u8.subarray(segOff, segOff + s.nbytes);
+        var tals = parseTals(seg);
+        if (h.isPlus && ai === 0) {
+          if (tals.length === 0 || tals[0].anns.length === 0 || tals[0].anns[0].end !== tals[0].anns[0].start)
+            throw EpcError('BAD_TAL', 'Record ' + (r + 1) + ' has no time-keeping annotation.');
+          tk.push({ record: r, onset: tals[0].onset, absStart: segOff, absEnd: segOff + tals[0].anns[0].end + 1 });
+        }
+        tals.forEach(function (t, ti) {
+          t.anns.forEach(function (a, k) {
+            var isTk = h.isPlus && ai === 0 && ti === 0 && k === 0;
+            if (isTk) return; // time-keeping annotation: protected, never scanned or edited
+            annots.push({
+              record: r, signal: s.index, tal: ti, ann: k, onset: t.onset, duration: t.duration,
+              absStart: segOff + a.start, absEnd: segOff + a.end,
+              text: utf8Decode(seg.subarray(a.start, a.end))
+            });
+          });
+        });
+      });
+    }
+    var gaps = [];
+    for (var g = 1; g < tk.length; g++) {
+      var prev = parseFloat(tk[g - 1].onset), next = parseFloat(tk[g].onset);
+      if (Math.abs(next - (prev + h.duration)) > 1e-9) gaps.push({ afterRecord: g - 1, from: prev + h.duration, to: next });
+    }
+
+    var pat = h.isPlus ? parseEdfPlusPatient(h.patient) : null;
+    var rec = h.isPlus ? parseEdfPlusRecording(h.recording) : null;
+    return { header: h, signals: sigs, annotSignals: annSigs, annotations: annots, timekeeping: tk, gaps: gaps,
+             patientParts: pat, recordingParts: rec, size: u8.length };
+  }
+
+  // -------------------------------------------------------------- detection
+  function foldMap(s) {
+    // Case- and diacritic-folded copy of s with a map back to original char indices.
+    var out = '', map = [];
+    for (var i = 0; i < s.length; i++) {
+      var c = s[i];
+      var n = c.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      for (var j = 0; j < n.length; j++) { out += n[j]; map.push(i); }
+    }
+    map.push(s.length);
+    return { s: out, map: map };
+  }
+  function fold(s) { return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  function compileNames(list) {
+    var pats = [];
+    (list || []).forEach(function (raw) {
+      var name = String(raw).trim(); if (!name) return;
+      var toks = fold(name).split(/[\s_,]+/).filter(Boolean);
+      if (!toks.length) return;
+      pats.push(new RegExp('(?<![\\p{L}\\p{N}])' + toks.map(escRe).join('[\\s_,.-]+') + '(?![\\p{L}\\p{N}])', 'gu'));
+      if (toks.length > 1) toks.forEach(function (t) {
+        if (t.length >= 3) pats.push(new RegExp('(?<![\\p{L}\\p{N}])' + escRe(t) + '(?![\\p{L}\\p{N}])', 'gu'));
+      });
+    });
+    return pats;
+  }
+
+  var MON = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  var DATE_RES = [
+    { re: /(?<!\d)(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2}|\d{4})(?!\d)/g, check: function (m) {
+        var a = +m[1], b = +m[2]; return a >= 1 && b >= 1 && ((a <= 31 && b <= 12) || (a <= 12 && b <= 31)); } },
+    { re: /(?<!\d)(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})(?!\d)/g, check: function (m) { return +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31; } },
+    { re: new RegExp('(?<![\\p{L}\\d])\\d{1,2}(?:st|nd|rd|th)?[\\s_.-]*' + MON + '\\.?[\\s_.,-]*(?:\\d{4}|\\d{2})(?!\\d)', 'giu') },
+    { re: new RegExp('(?<!\\p{L})' + MON + '\\.?[\\s_.-]*\\d{1,2}(?:st|nd|rd|th)?,?[\\s_.-]*(?:\\d{4})(?!\\d)', 'giu') },
+    { re: /(?<!\d)(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)/g }
+  ];
+  var ID_RES = [
+    { kind: 'email', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g },
+    { kind: 'phone', re: /(?<![\d])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]\d{4}(?!\d)/g },
+    { kind: 'ssn-like', re: /(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)/g },
+    { kind: 'id', re: /(?<![A-Za-z0-9])[A-Za-z]{1,6}[-_#:\/]?\d{4,}[A-Za-z0-9-]*(?![A-Za-z0-9])/g },
+    { kind: 'id', re: /(?<!\d)\d{6,}(?!\d)/g },
+    { kind: 'id', re: /(?<![A-Za-z0-9])\d{2,}[-\/]\d{3,}(?:[-\/]\d+)*(?![A-Za-z0-9])/g }
+  ];
+
+  // Built-in list of common annotation terms (rule 5 skips these). Matched after folding and trimming.
+  var COMMON_TERMS = [
+    'sleep stage w','sleep stage 1','sleep stage 2','sleep stage 3','sleep stage 4','sleep stage r','sleep stage ?',
+    'sleep stage n1','sleep stage n2','sleep stage n3','movement time','wake','w','n1','n2','n3','n4','r','rem','nrem','?',
+    'lights off','lights on','lights out','arousal','arousals','eeg arousal','spontaneous arousal','respiratory event',
+    'obstructive apnea','central apnea','mixed apnea','apnea','hypopnea','obstructive hypopnea','central hypopnea',
+    'rera','desaturation','oxygen desaturation','spo2 desaturation','snore','snoring','limb movement','leg movement',
+    'periodic limb movement','plm','bruxism','artifact','artefact','movement','movement artifact','electrode pop',
+    'eyes open','eyes closed','eyes opened','blink','eye movement','photic','photic stimulation','hyperventilation',
+    'hv start','hv end','post hv','seizure','seizure start','seizure end','spike','sharp wave','spike and wave',
+    'k complex','k-complex','spindle','sleep spindle','alpha','theta','delta','beta','recording start','recording end',
+    'start','end','begin','stop','calibration','impedance check','montage change','pause','resume','body position',
+    'supine','prone','left','right','upright','position change','bathroom break','technician note','cpap on','cpap off',
+    'drowsy','awake','asleep','marker','event','trigger','stimulus','button press','tone','sound'
+  ];
+  var COMMON_SET = {}; COMMON_TERMS.forEach(function (t) { COMMON_SET[t] = 1; });
+  function isCommonTerm(text) {
+    var t = fold(text).replace(/[\s_]+/g, ' ').trim();
+    if (!t) return true;
+    if (COMMON_SET[t]) return true;
+    if (/^sleep stage [wr1234n?]{1,2}$/.test(t)) return true;
+    return false;
+  }
+
+  function findMatches(s, namePats) {
+    // Returns [{start,end,rule,kind}] in s (JS string indices).
+    var out = [];
+    if (namePats && namePats.length) {
+      var fm = foldMap(s);
+      namePats.forEach(function (re) {
+        re.lastIndex = 0; var m;
+        while ((m = re.exec(fm.s))) {
+          out.push({ start: fm.map[m.index], end: fm.map[m.index + m[0].length - 1] + 1, rule: 1, kind: 'name on your list' });
+          if (m[0].length === 0) re.lastIndex++;
+        }
+      });
+    }
+    DATE_RES.forEach(function (d) {
+      d.re.lastIndex = 0; var m;
+      while ((m = d.re.exec(s))) if (!d.check || d.check(m)) out.push({ start: m.index, end: m.index + m[0].length, rule: 3, kind: 'date' });
+    });
+    ID_RES.forEach(function (d) {
+      d.re.lastIndex = 0; var m;
+      while ((m = d.re.exec(s))) out.push({ start: m.index, end: m.index + m[0].length, rule: 4, kind: d.kind });
+    });
+    return out;
+  }
+  function mergeSpans(ms) {
+    ms.sort(function (a, b) { return a.start - b.start || b.end - a.end; });
+    var res = [];
+    ms.forEach(function (m) {
+      var last = res[res.length - 1];
+      if (last && m.start < last.end) {
+        last.end = Math.max(last.end, m.end);
+        if (last.rules.indexOf(m.rule) < 0) last.rules.push(m.rule);
+        if (last.kinds.indexOf(m.kind) < 0) last.kinds.push(m.kind);
+      } else res.push({ start: m.start, end: m.end, rules: [m.rule], kinds: [m.kind] });
+    });
+    res.forEach(function (r) { r.rules.sort(); });
+    return res;
+  }
+
+  var PAT_NAMES = ['patient code', 'sex', 'birthdate', 'patient name'];
+  var REC_NAMES = ['Startdate', 'start date', 'hospital/EEG/PSG number', 'investigator/technician', 'equipment'];
+
+  function analyze(u8, opts) {
+    opts = opts || {};
+    var info = parseFile(u8);
+    var h = info.header, flags = [], namePats = compileNames(opts.names);
+    function push(f) { f.id = flags.length; flags.push(f); }
+
+    // Fixed header: patient and recording fields.
+    [['patient', 8, info.patientParts, PAT_NAMES], ['recording', 88, info.recordingParts, REC_NAMES]].forEach(function (F) {
+      var field = F[0], off = F[1], parts = F[2], names = F[3], raw = h[field];
+      if (parts) {
+        parts.forEach(function (v, i) {
+          if (field === 'recording' && i === 0) return; // literal "Startdate", never replaced
+          if (v === 'X') return;
+          var ms = mergeSpans(findMatches(v, namePats));
+          var rules = [2]; ms.forEach(function (m) { m.rules.forEach(function (r) { if (rules.indexOf(r) < 0) rules.push(r); }); });
+          var isDate = (field === 'patient' && i === 2) || (field === 'recording' && i === 1);
+          if (isDate && rules.indexOf(3) < 0) rules.push(3);
+          rules.sort();
+          push({ loc: 'fixed', kind: isDate ? 'date11' : 'subfield', field: field, sub: i,
+                 where: field + ' / ' + (names[i] || ('extra subfield ' + (i + 1))), text: v, rules: rules,
+                 actions: isDate ? ['keep', 'blank'] : ['keep', 'blank', 'replace'], dateGroup: isDate });
+        });
+      } else {
+        var t = trimSpaces(raw);
+        if (t !== '' && t !== 'X') {
+          var ms2 = mergeSpans(findMatches(raw, namePats));
+          var rules2 = [2]; ms2.forEach(function (m) { m.rules.forEach(function (r) { if (rules2.indexOf(r) < 0) rules2.push(r); }); });
+          rules2.sort();
+          push({ loc: 'fixed', kind: 'field', field: field, absStart: off, absEnd: off + 80,
+                 where: field + ' (whole field; ' + (h.isPlus ? 'does not parse as EDF+' : 'plain EDF') + ')',
+                 text: rtrimSpaces(raw), rules: rules2, actions: ['keep', 'blank'] });
+        }
+      }
+    });
+    if (h.startdate !== BLANK_DATE8)
+      push({ loc: 'fixed', kind: 'date8', field: 'startdate', absStart: 168, absEnd: 176, where: 'startdate (8 characters)',
+             text: h.startdate, rules: [3], actions: ['keep', 'blank'], dateGroup: true });
+    if (trimSpaces(h.starttime) !== '' && h.starttime !== '00.00.00')
+      push({ loc: 'fixed', kind: 'time', field: 'starttime', absStart: 176, absEnd: 184, where: 'starttime (flagged only, not changed)',
+             text: h.starttime, rules: [3], actions: ['keep'] });
+
+    // Signal headers: label, transducer, prefiltering, reserved bytes.
+    info.signals.forEach(function (s) {
+      ['label', 'transducer', 'prefilter', 'reserved'].forEach(function (fname) {
+        if (fname === 'label' && s.isAnnot) return; // the annotation label itself is structural
+        var raw = s[fname];
+        mergeSpans(findMatches(raw, namePats)).forEach(function (m) {
+          push({ loc: 'signal', kind: 'span', signal: s.index, field: fname,
+                 absStart: s.fieldOffsets[fname] + m.start, absEnd: s.fieldOffsets[fname] + m.end,
+                 where: 'signal ' + (s.index + 1) + ' (' + trimSpaces(s.label) + ') / ' + fname,
+                 text: raw.slice(m.start, m.end), rules: m.rules, kinds: m.kinds, actions: ['keep', 'blank', 'replace'] });
+        });
+      });
+    });
+
+    // Annotation text.
+    info.annotations.forEach(function (a) {
+      var spans = mergeSpans(findMatches(a.text, namePats));
+      var common = isCommonTerm(a.text);
+      var whereA = 'record ' + (a.record + 1) + ', annotation signal ' + (a.signal + 1) + ', onset ' + a.onset;
+      if (!common && spans.length === 0) {
+        push({ loc: 'annot', kind: 'span', absStart: a.absStart, absEnd: a.absEnd, where: whereA, text: a.text,
+               rules: [5], review: true, actions: ['keep', 'blank', 'replace'], record: a.record, onset: a.onset });
+        return;
+      }
+      spans.forEach(function (m) {
+        var bs = a.absStart + utf8Encode(a.text.slice(0, m.start)).length;
+        var be = a.absStart + utf8Encode(a.text.slice(0, m.end)).length;
+        var isDate = m.rules.length === 1 && m.rules[0] === 3;
+        var rules = m.rules.slice(); if (!common && rules.indexOf(5) < 0) rules.push(5);
+        push({ loc: 'annot', kind: 'span', absStart: bs, absEnd: be, where: whereA, text: a.text.slice(m.start, m.end),
+               context: a.text, rules: rules, kinds: m.kinds,
+               actions: isDate ? ['keep'] : ['keep', 'blank', 'replace'], dateFlagOnly: isDate, record: a.record, onset: a.onset });
+      });
+      if (spans.length && !common) {
+        // the rest of the free text still needs a look
+        push({ loc: 'annot', kind: 'span', absStart: a.absStart, absEnd: a.absEnd, where: whereA, text: a.text,
+               rules: [5], review: true, actions: ['keep', 'blank', 'replace'], record: a.record, onset: a.onset, wholeText: true });
+      }
+    });
+    return { info: info, flags: flags };
+  }
+
+  // File-name warning: on screen only; never blocks; never written anywhere.
+  function checkFileName(name, names) {
+    var hits = [];
+    if (!name) return hits;
+    var namePats = compileNames(names);
+    findMatches(String(name), namePats).forEach(function (m) {
+      if (m.rule === 1 || m.rule === 3 || (m.rule === 4 && /\d{5,}/.test(name.slice(m.start, m.end))))
+        hits.push({ text: name.slice(m.start, m.end), kind: m.kind });
+    });
+    var re = /\d{5,}/g, mm;
+    while ((mm = re.exec(name))) if (!hits.some(function (x) { return x.text.indexOf(mm[0]) >= 0; })) hits.push({ text: mm[0], kind: 'long number' });
+    return hits;
+  }
+
+  // ---------------------------------------------------------------- rewrite
+  function isPrintableAscii(s) { return /^[\x20-\x7e]*$/.test(s); }
+
+  function apply(u8, analysis, choices) {
+    // choices: { [flagId]: {action:'keep'|'blank'|'replace', value?:string} }
+    var info = analysis.info, h = info.header, flags = analysis.flags;
+    var out = new Uint8Array(u8); // copy
+    var allowed = []; // byte ranges allowed to change
+    var errors = [];
+    function ch(f) { var c = choices[f.id]; return c ? c : { action: 'keep' }; }
+
+    flags.forEach(function (f) {
+      var c = ch(f);
+      if (f.actions.indexOf(c.action) < 0) errors.push('Flag ' + f.id + ': action "' + c.action + '" is not offered here.');
+    });
+    // Header dates are linked (invariant 6): blanking any header date blanks every header date place.
+    var dateFlags = flags.filter(function (f) { return f.dateGroup; });
+    var blankDates = dateFlags.some(function (f) { return ch(f).action === 'blank'; });
+
+    // Replacement checks: never longer than the original in UTF-8 bytes; never truncate.
+    flags.forEach(function (f) {
+      var c = ch(f); if (c.action !== 'replace') return;
+      var v = String(c.value == null ? '' : c.value);
+      var orig = f.kind === 'subfield' ? utf8Encode(f.text).length : (f.absEnd - f.absStart);
+      var vb = utf8Encode(v).length;
+      if (vb > orig) errors.push('Flag ' + f.id + ': replacement is ' + vb + ' bytes but the original is ' + orig + '. Choose blank or a shorter token.');
+      if (f.loc !== 'annot' && !isPrintableAscii(v)) errors.push('Flag ' + f.id + ': header replacements must be plain printable ASCII.');
+      if (f.kind === 'subfield' && (v === '' || / /.test(v))) errors.push('Flag ' + f.id + ': an EDF+ subfield replacement must be one token with no spaces (use _ instead).');
+      if (f.loc === 'annot' && /[\x00\x14\x15]/.test(v)) errors.push('Flag ' + f.id + ': replacement contains a reserved separator byte.');
+    });
+    // Overlapping edits and annotation dates (dates in annotation text are flagged, not changed).
+    var edits = flags.filter(function (f) { return f.kind === 'span' && ch(f).action !== 'keep'; });
+    var annDates = flags.filter(function (f) { return f.dateFlagOnly; });
+    edits.forEach(function (f, i) {
+      edits.slice(i + 1).forEach(function (g) {
+        if (f.absStart < g.absEnd && g.absStart < f.absEnd) errors.push('Flags ' + f.id + ' and ' + g.id + ' overlap; choose blank/replace on only one of them.');
+      });
+      annDates.forEach(function (d) {
+        if (f.absStart < d.absEnd && d.absStart < f.absEnd) errors.push('Flag ' + f.id + ' covers a date in annotation text (flag ' + d.id + '). This version flags such dates but does not change them; edit the other parts separately.');
+      });
+    });
+    if (errors.length) return { ok: false, errors: errors };
+
+    // Fixed header fields.
+    ['patient', 'recording'].forEach(function (field) {
+      var off = field === 'patient' ? 8 : 88;
+      var parts = field === 'patient' ? info.patientParts : info.recordingParts;
+      var ff = flags.filter(function (f) { return f.loc === 'fixed' && f.field === field; });
+      if (parts) {
+        var np = parts.slice(), changed = false;
+        ff.forEach(function (f) {
+          var c = ch(f);
+          if (f.kind === 'date11') { if (blankDates) { np[f.sub] = BLANK_DATE11; changed = true; } return; }
+          if (c.action === 'blank') { np[f.sub] = 'X'; changed = true; }
+          else if (c.action === 'replace') { np[f.sub] = String(c.value); changed = true; }
+        });
+        if (changed) {
+          var s = np.join(' ');
+          if (s.length > 80) { errors.push(field + ' field would exceed 80 characters.'); return; }
+          s = s + ' '.repeat(80 - s.length);
+          for (var i = 0; i < 80; i++) out[off + i] = s.charCodeAt(i);
+          allowed.push([off, off + 80]);
+        }
+      } else {
+        ff.forEach(function (f) {
+          if (f.kind !== 'field' || ch(f).action !== 'blank') return;
+          var s = !h.isPlus ? 'X' : (field === 'patient' ? 'X X X X' : 'Startdate X X X X');
+          s = s + ' '.repeat(80 - s.length);
+          for (var i = 0; i < 80; i++) out[off + i] = s.charCodeAt(i);
+          allowed.push([off, off + 80]);
+        });
+      }
+    });
+    if (blankDates) {
+      for (var i = 0; i < 8; i++) out[168 + i] = BLANK_DATE8.charCodeAt(i);
+      allowed.push([168, 176]);
+    }
+    // Signal header spans and annotation spans: overwrite in place, pad with spaces (0x20).
+    flags.forEach(function (f) {
+      if (f.kind !== 'span') return;
+      var c = ch(f); if (c.action === 'keep') return;
+      var bytes = c.action === 'replace' ? utf8Encode(String(c.value)) : new Uint8Array(0);
+      for (var i = f.absStart; i < f.absEnd; i++) out[i] = (i - f.absStart) < bytes.length ? bytes[i - f.absStart] : 0x20;
+      allowed.push([f.absStart, f.absEnd]);
+    });
+    if (errors.length) return { ok: false, errors: errors };
+    var check = selfCheck(u8, out, allowed, { blankDates: blankDates });
+    if (!check.ok) return { ok: false, errors: check.errors };
+    return { ok: true, bytes: out, allowed: allowed, blankDates: blankDates };
+  }
+
+  // ------------------------------------------------------------- self-check
+  function selfCheck(orig, out, allowed, opt) {
+    var errs = [];
+    var a, b;
+    try { a = parseFile(orig); b = parseFile(out); } catch (e) { return { ok: false, errors: ['Output does not re-read as valid EDF: ' + e.message] }; }
+    var ha = a.header, hb = b.header;
+    // inv 4: size, records, duration, reserved 44 bytes
+    if (orig.length !== out.length) errs.push('File size changed.');
+    if (ha.nrec !== hb.nrec || ha.durationStr !== hb.durationStr) errs.push('Record count or duration changed.');
+    if (!bytesEqual(orig.subarray(192, 236), out.subarray(192, 236))) errs.push('The 44-byte reserved field changed.');
+    if (ha.variant !== hb.variant || ha.ns !== hb.ns) errs.push('Format or signal count changed.');
+    // inv 5: every changed byte is inside a chosen range
+    function inAllowed(i) { for (var k = 0; k < allowed.length; k++) if (i >= allowed[k][0] && i < allowed[k][1]) return true; return false; }
+    for (var i = 0; i < orig.length; i++) if (orig[i] !== out[i] && !inAllowed(i)) { errs.push('Byte ' + i + ' changed outside the chosen fields.'); break; }
+    // header bytes in changed header ranges must be printable ASCII
+    allowed.forEach(function (r) { if (r[0] < ha.headerBytes) for (var j = r[0]; j < r[1]; j++) if (out[j] < 0x20 || out[j] > 0x7e) { errs.push('Non-printable byte written in header.'); break; } });
+    // inv 1: ordinary signal samples
+    for (var r = 0; r < ha.nrec; r++) {
+      var base = ha.headerBytes + r * ha.recordBytes;
+      a.signals.forEach(function (s) {
+        if (s.isAnnot) return;
+        if (!bytesEqual(orig.subarray(base + s.recOffset, base + s.recOffset + s.nbytes), out.subarray(base + s.recOffset, base + s.recOffset + s.nbytes)))
+          errs.push('Signal samples changed in record ' + (r + 1) + '.');
+      });
+      // inv 2/3: separators, onsets, durations unchanged in each annotation segment
+      a.annotSignals.forEach(function (s) {
+        var o = base + s.recOffset;
+        var sa = orig.subarray(o, o + s.nbytes), sb = out.subarray(o, o + s.nbytes);
+        for (var k = 0; k < sa.length; k++) {
+          var x = sa[k], y = sb[k];
+          var sepA = x === 0 || x === 0x14 || x === 0x15, sepB = y === 0 || y === 0x14 || y === 0x15;
+          if (sepA !== sepB || (sepA && x !== y)) { errs.push('Annotation separator moved in record ' + (r + 1) + '.'); break; }
+        }
+        var ta = parseTals(sa), tb = parseTals(sb);
+        if (ta.length !== tb.length) errs.push('Annotation list count changed.');
+        for (var t = 0; t < Math.min(ta.length, tb.length); t++) {
+          if (ta[t].onset !== tb[t].onset || ta[t].duration !== tb[t].duration) errs.push('Onset or duration changed in record ' + (r + 1) + '.');
+          if (!bytesEqual(sa.subarray(ta[t].start, ta[t].headerEnd), sb.subarray(tb[t].start, tb[t].headerEnd))) errs.push('Onset bytes changed.');
+        }
+      });
+    }
+    a.timekeeping.forEach(function (t, k) {
+      if (!bytesEqual(orig.subarray(t.absStart, t.absEnd), out.subarray(t.absStart, t.absEnd))) errs.push('Time-keeping annotation changed in record ' + (k + 1) + '.');
+    });
+    if (a.gaps.length !== b.gaps.length) errs.push('EDF+D gaps changed.');
+    // inv 6: date places agree after blanking
+    if (opt && opt.blankDates) {
+      if (hb.startdate !== BLANK_DATE8) errs.push('startdate was not set to ' + BLANK_DATE8 + '.');
+      if (b.patientParts && b.patientParts[2] !== 'X' && b.patientParts[2] !== BLANK_DATE11) errs.push('birthdate does not match the blanked date.');
+      if (b.recordingParts && b.recordingParts[1] !== 'X' && b.recordingParts[1] !== BLANK_DATE11) errs.push('Startdate does not match the blanked date.');
+    }
+    return { ok: errs.length === 0, errors: errs };
+  }
+
+  return {
+    VERSION: VERSION, BLANK_DATE8: BLANK_DATE8, BLANK_DATE11: BLANK_DATE11, DEFAULT_OUTPUT_NAME: DEFAULT_OUTPUT_NAME,
+    FORMATS: FORMATS, parseFile: parseFile, parseTals: parseTals, analyze: analyze, apply: apply,
+    selfCheck: selfCheck, checkFileName: checkFileName, isCommonTerm: isCommonTerm, findMatches: findMatches,
+    compileNames: compileNames
+  };
+});
+
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var state = null;      // { u8, an, choices, fileName }
+  var enc = new TextEncoder();
+  var RULES = { 1: 'your names list', 2: 'header subfield is not "X"', 3: 'date', 4: 'ID, phone or email', 5: 'review (unfamiliar annotation text)' };
+  var GROUPS = [['fixed', 'Fixed header'], ['signal', 'Signal headers'], ['annot', 'Annotation text']];
+  var REFUSAL_HELP = {
+    NOT_EDF: 'Check that you chose an EDF or EDF+ file.',
+    TOO_SHORT: 'The file is too short to be EDF.',
+    TRUNCATED: 'The file looks cut off. Try the original, complete file.',
+    SIZE_MISMATCH: 'The file size does not match its header. It may be damaged.',
+    NREC_UNKNOWN: 'The recording was not closed, so the number of records is unknown. This version does not handle such files.',
+    BAD_HEADER: 'The header does not follow the EDF format.',
+    BAD_TAL: 'The annotation text is damaged or does not follow the EDF+ format.'
+  };
+
+  function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function show(id, text, cls, label) {
+    var d = $(id); d.textContent = '';
+    if (!text) return;
+    var p = el('p', null, cls);
+    if (label) p.appendChild(el('strong', label + ' '));
+    p.appendChild(document.createTextNode(text));
+    d.appendChild(p);
+  }
+  // Show core error text with flag numbers turned into the row numbers shown in the table.
+  function rowNums(t) { return String(t).replace(/[Ff]lag (\d+)/g, function (_, n) { return 'row ' + (+n + 1); }); }
+  function names() { return $('names').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean); }
+  function nbytes(s) { return enc.encode(String(s)).length; }
+  function baseName(n) { return String(n).replace(/^.*[\\\/]/, ''); }
+  function choice(f) { return (state && state.choices[f.id]) || { action: 'keep' }; }
+
+  // ---------- download name (page only; never written into the file) ----------
+  function outputName() {
+    var n = baseName($('outname').value).replace(/[\x00-\x1f]/g, '').trim();
+    return n || EPC.DEFAULT_OUTPUT_NAME;
+  }
+  function nameContains(a, b) { // case-insensitive, with or without extension
+    var A = a.toLowerCase(), B = b.toLowerCase(), Bs = B.replace(/\.[^.]*$/, '');
+    return B.length > 0 && (A.indexOf(B) >= 0 || (Bs.length > 0 && A.indexOf(Bs) >= 0));
+  }
+  function checkOutName() {
+    if (!state) return;
+    var out = outputName(), warns = [];
+    if (nameContains(out, baseName(state.fileName))) warns.push('the name of the file you opened');
+    EPC.checkFileName(out, names()).forEach(function (h) { if (warns.indexOf(h.kind) < 0) warns.push(h.kind); });
+    show('outwarn', warns.length ? 'The output file name may identify someone (' + warns.join(', ') + '). Consider a neutral name such as ' + EPC.DEFAULT_OUTPUT_NAME + '.' : '', 'warn');
+  }
+
+  // ---------- flag table ----------
+  function flagNote(f) {
+    var n = [];
+    if (f.dateGroup) n.push('Header dates are linked: blanking one blanks all header date places.');
+    if (f.dateFlagOnly) n.push('Dates in annotation text are flagged but not changed.');
+    if (f.kind === 'time') n.push('Start time is flagged but not changed.');
+    if (f.review) n.push(f.wholeText ? 'Whole annotation, for review. Choosing it may overlap the other flags in this annotation.' : 'Unfamiliar text: please review it.');
+    if (f.context && f.context !== f.text) n.push('Full annotation: "' + f.context + '"');
+    return n;
+  }
+  function render() {
+    var g = $('groups'); g.textContent = '';
+    GROUPS.forEach(function (G) {
+      var flags = state.an.flags.filter(function (f) { return f.loc === G[0]; });
+      if (!flags.length) return;
+      var det = el('details', null, 'grp'); det.open = true;
+      det.appendChild(el('summary', G[1] + ' (' + flags.length + ' flagged)'));
+      var t = el('table'), cap = el('caption', G[1]); cap.className = 'sr'; t.appendChild(cap);
+      var hr = el('tr');
+      ['#', 'Location', 'Matched text', 'Why flagged', 'Choice'].forEach(function (h, i) { var th = el('th', h); th.scope = 'col'; if (i === 0) th.setAttribute('aria-label', 'Row number'); hr.appendChild(th); });
+      var thead = el('thead'); thead.appendChild(hr); t.appendChild(thead);
+      var tb = el('tbody');
+      flags.forEach(function (f) {
+        var tr = el('tr'); if (f.review) tr.className = 'review';
+        tr.appendChild(el('td', String(f.id + 1)));
+        tr.appendChild(el('td', f.where));
+        var tm = el('td', f.text);
+        flagNote(f).forEach(function (n) { tm.appendChild(el('span', n, 'note')); });
+        tr.appendChild(tm);
+        tr.appendChild(el('td', f.rules.map(function (r) { return RULES[r]; }).join('; ')));
+        var td = el('td'), sel = el('select');
+        sel.setAttribute('aria-label', 'Choice for row ' + (f.id + 1) + ': ' + f.text);
+        f.actions.forEach(function (a) { var o = el('option', a.charAt(0).toUpperCase() + a.slice(1)); o.value = a; sel.appendChild(o); });
+        var inp = el('input'); inp.type = 'text'; inp.placeholder = 'shorter text'; inp.hidden = true; inp.spellcheck = false;
+        inp.setAttribute('aria-label', 'Replacement text for row ' + (f.id + 1));
+        var bl = el('span', null, 'note'); bl.hidden = true;
+        sel.value = choice(f).action; inp.value = (state.choices[f.id] && state.choices[f.id].value) || '';
+        inp.hidden = bl.hidden = sel.value !== 'replace';
+        function bytes() {
+          var orig = f.kind === 'subfield' ? nbytes(f.text) : (f.absEnd - f.absStart), v = nbytes(inp.value);
+          bl.textContent = v + ' of ' + orig + ' bytes used' + (v > orig ? ' (too long: choose blank or shorter text)' : '');
+          bl.className = v > orig ? 'note rule-err' : 'note';
+        }
+        bytes();
+        sel.onchange = function () {
+          inp.hidden = bl.hidden = sel.value !== 'replace';
+          state.choices[f.id] = { action: sel.value, value: inp.value };
+          if (f.dateGroup) { state.an.flags.forEach(function (h) { if (h.dateGroup) state.choices[h.id] = { action: sel.value }; }); syncDates(); }
+          updateChoiceSummary();
+          if (sel.value === 'replace') inp.focus();
+        };
+        inp.oninput = function () { state.choices[f.id] = { action: 'replace', value: inp.value }; bytes(); };
+        f._sel = sel; f._inp = inp;
+        td.appendChild(sel); td.appendChild(inp); td.appendChild(bl); tr.appendChild(td); tb.appendChild(tr);
+      });
+      t.appendChild(tb); det.appendChild(t); g.appendChild(det);
+    });
+    if (!state.an.flags.length) g.appendChild(el('p', 'No possible identifiers were flagged. Still check the file yourself: the tool can miss things.', 'warn'));
+    updateChoiceSummary();
+  }
+  function syncDates() {
+    state.an.flags.forEach(function (h) { if (h.dateGroup && h._sel) { h._sel.value = choice(h).action; if (h._inp) h._inp.hidden = true; } });
+  }
+  function updateChoiceSummary() {
+    var c = { keep: 0, blank: 0, replace: 0 }, dates = [];
+    state.an.flags.forEach(function (f) {
+      var a = choice(f).action;
+      if (f.dateGroup) { dates.push(a); return; }
+      c[a] = (c[a] || 0) + 1;
+    });
+    if (dates.length) c[dates.indexOf('blank') >= 0 ? 'blank' : 'keep']++;
+    $('choicesum').textContent = 'Your choices so far: ' + c.keep + ' keep, ' + c.blank + ' blank, ' + c.replace + ' replace' +
+      (dates.length ? ' (the ' + dates.length + ' linked header date places count as one choice).' : '.');
+  }
+
+  // ---------- loading ----------
+  function analyzeLoaded(keepChoices) {
+    var old = keepChoices && state ? state.choices : {};
+    try { state.an = EPC.analyze(state.u8, { names: names() }); }
+    catch (e) {
+      state = null; $('review').hidden = $('savebox').hidden = true; $('groups').textContent = '';
+      var help = REFUSAL_HELP[e.code] && e.message.indexOf(REFUSAL_HELP[e.code].slice(0, 20)) < 0 ? ' ' + REFUSAL_HELP[e.code] : '';
+      show('msg', e.message + help, 'err', 'This file was refused.');
+      return;
+    }
+    state.choices = {};
+    var h = state.an.info.header;
+    var n = state.an.flags.length;
+    var txt = h.variant + ' file, ' + h.ns + ' signal' + (h.ns === 1 ? '' : 's') + ', ' + h.nrec + ' record' + (h.nrec === 1 ? '' : 's') + '. ' +
+      n + ' item' + (n === 1 ? '' : 's') + ' flagged for review.';
+    if (state.an.info.gaps.length) txt += ' EDF+D: ' + state.an.info.gaps.length + ' gap(s) between records; gaps are kept unchanged.';
+    if (keepChoices && Object.keys(old).length) txt += ' Your earlier choices were reset because the names list changed.';
+    show('msg', txt, 'ok');
+    $('review').hidden = $('savebox').hidden = false;
+    $('rescan').disabled = false;
+    render(); checkOutName();
+  }
+  function readFile(f) {
+    state = { u8: null, an: null, choices: {}, fileName: f.name };
+    $('review').hidden = $('savebox').hidden = true; $('groups').textContent = '';
+    show('savemsg', '');
+    var hits = EPC.checkFileName(f.name, names());
+    show('fnwarn', hits.length ? 'The name of this file may identify someone (' + hits.map(function (h) { return h.kind; }).join(', ') + '). The name is not written into the copy or used as the download name, but consider renaming the original.' : '', 'warn');
+    var fr = new FileReader();
+    fr.onprogress = function (e) { if (e.lengthComputable && e.total > 5e6) show('msg', 'Reading file… ' + Math.round(100 * e.loaded / e.total) + '%', 'ok'); };
+    fr.onerror = function () { state = null; show('msg', 'The file could not be read from your computer.', 'err'); };
+    fr.onload = function () {
+      if (!state) return;
+      state.u8 = new Uint8Array(fr.result);
+      show('msg', 'Checking file…', 'ok');
+      setTimeout(function () { analyzeLoaded(false); }, 0);
+    };
+    show('msg', 'Reading file…', 'ok');
+    fr.readAsArrayBuffer(f);
+  }
+  $('file').onchange = function () { if (this.files[0]) readFile(this.files[0]); };
+  $('names').oninput = function () {
+    $('rescanHint').textContent = state && state.u8 ? 'The names list changed. Press the button to check the loaded file again.' : '';
+    checkOutName();
+  };
+  $('rescan').onclick = function () {
+    if (!state || !state.u8) return;
+    $('rescanHint').textContent = '';
+    analyzeLoaded(true);
+    var f = $('file').files[0];
+    if (f) { var hits = EPC.checkFileName(f.name, names());
+      show('fnwarn', hits.length ? 'The name of this file may identify someone (' + hits.map(function (h) { return h.kind; }).join(', ') + '). The name is not written into the copy or used as the download name, but consider renaming the original.' : '', 'warn'); }
+  };
+  $('outname').oninput = checkOutName;
+
+  // ---------- saving ----------
+  $('save').onclick = function () {
+    if (!state || !state.an) return;
+    var r = EPC.apply(state.u8, state.an, state.choices);
+    if (!r.ok) { show('savemsg', rowNums(r.errors.join(' ')), 'err', 'Nothing was saved.'); return; }
+    var name = outputName();
+    var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/octet-stream' }));
+    var a = el('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    var d = $('savemsg'); d.textContent = '';
+    var p = el('p', null, 'ok'); p.appendChild(el('strong', 'Ready. '));
+    p.appendChild(document.createTextNode('Your reviewed copy "' + name + '" was sent to your browser\'s downloads. All checks passed: signal samples, annotation onsets and durations, separators, file size and the reserved field are unchanged. Please open the copy and check it yourself.'));
+    d.appendChild(p);
+  };
+})();
+</script></body></html>
